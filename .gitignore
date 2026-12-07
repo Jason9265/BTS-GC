@@ -1,0 +1,40 @@
+# Byte-compiled / virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Heavy datasets, pretrained weights, third-party repos, and extracted feature caches
+data/
+checkpoints/
+cache/
+third_party/
+.cache/
+*.pth
+*.ckpt
+*.zip
+*.mat
+
+# Keep deterministic split indices (.npz < 1 MB) tracked in splits/
+*.npz
+!splits/*.npz
+
+# LaTeX build intermediates
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

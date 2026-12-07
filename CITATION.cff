@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use BTS-GC or the spatially disjoint long-tailed remote sensing splits, please cite this work."
+title: "Barycenter-Tempered Subspace Geodesic Calibration for Long-Tailed Recognition with Frozen Remote Sensing Foundation Models"
+authors:
+  - family-names: "Feng"
+    given-names: "Jiansong"
+    orcid: "https://orcid.org/0009-0006-9932-3695"
+    affiliation: "School of Intelligent Engineering, Fuzhou University of International Studies and Trade"
+    email: "fjs971030@gmail.com"
+version: 1.0.0
+date-released: 2026-12-07
+license: MIT
+repository-code: "https://github.com/Jason9265/BTS-GC"
+url: "https://github.com/Jason9265/BTS-GC"
+keywords:
+  - remote sensing foundation models
+  - long-tailed learning
+  - synthetic aperture radar
+  - hyperspectral classification
+  - Riemannian manifold calibration
+  - tempered whitening

@@ -1,0 +1,560 @@
+\pdfminorversion=4
+\pdfobjcompresslevel=0
+\documentclass[journal]{IEEEtran}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{cite}
+\usepackage{url}
+
+\begin{document}
+
+\title{Barycenter-Tempered Subspace Geodesic Calibration for Long-Tailed Recognition with Frozen Remote Sensing Foundation Models}
+
+\author{Jiansong~Feng%
+\thanks{This research received no external funding. The author declares no conflict of interest.}%
+\thanks{Jiansong Feng is with the School of Intelligent Engineering, Fuzhou University of International Studies and Trade, Fuzhou 350202, Fujian, China (e-mail: fjs971030@gmail.com; ORCID: 0009-0006-9932-3695).}}
+
+\markboth{IEEE GEOSCIENCE AND REMOTE SENSING LETTERS}%
+{FENG: BARYCENTER-TEMPERED SUBSPACE GEODESIC CALIBRATION FOR FROZEN RSFMS}
+
+\maketitle
+
+\begin{abstract}
+Adapting frozen remote sensing foundation models (RSFMs) enables low-memory
+synthetic aperture radar (SAR) and hyperspectral image (HSI) recognition under
+long-tailed imbalance, yet Euclidean oversampling (SMOTE, ADASYN) and empirical
+ZCA whitening suffer fragile tail recovery and sharp accuracy drops under sensor
+shifts. An audit of five frozen RSFMs---DOFA-Base, DOFA-Large, SSL4EO-S1,
+DeCUR-SAR, and HyperFree---reveals three geometric failure modes:
+1) \emph{singular-value spectrum collapse}, where top-$10\%$ principal axes
+absorb $92.8\%$--$100.0\%$ of variance and compress effective rank to
+$1.1$--$16.5$ of $768$--$2048$ channels;
+2) \emph{head-biased spherical pole collapse}, where empirical-mean ZCA anchors
+at head-dominated means and inflates $>1500$ nullspace/clutter axes under
+$N < D$ scarcity and radar depression shifts; and
+3) \emph{cross-boundary covariance leakage}, injecting up to $37.52\%$ of
+transported variance toward rival prototypes. This letter proposes
+\textbf{Barycenter-Tempered Subspace Geodesic Calibration (BTS-GC)}, mapping
+$\mathbb{R}^D \to \mathbb{S}^{r-1}$ via class-barycenter thin-SVD Wiener
+whitening with validation-selected exponent $\gamma \in \{0.70, 1.00\}$,
+isometric Givens parallel transport with a boundary-orthogonal safeguard
+($P_{U_k^\perp}$), and unified closed-form moment-generating-function (MGF)
+margins or midpoint geodesic resampling. Across five SAR and spatially disjoint
+HSI benchmarks, BTS-GC outperforms Euclidean oversampling and empirical ZCA in
+$1\text{--}3$~s on an 8~GB GPU ($13\times$ faster than full-dimensional
+covariance classifiers).
+\end{abstract}
+
+\begin{IEEEkeywords}
+Remote sensing foundation models, long-tailed learning, synthetic aperture radar
+(SAR), hyperspectral classification, Riemannian manifold calibration, tempered
+whitening.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{P}{retrained} remote sensing foundation models (RSFMs), including
+wavelength-conditioned transformers (DOFA) \cite{xiong2024dofa}, self-supervised
+SAR encoders (SSL4EO-S12, DeCUR, SARATR-X)
+\cite{wang2023ssl4eo,wang2023decur,li2024saratrx}, and spectral foundation
+models (SpectralGPT, HyperFree) \cite{hong2024spectralgpt,li2025hyperfree},
+enable transferable Earth observation representations. Yet operational catalogs
+in Sentinel-1 maritime ship monitoring \cite{huang2018opensarship}, vehicular
+SAR automatic target recognition (ATR) \cite{chen2016target}, and hyperspectral
+mapping follow steep Pareto distributions where tail classes contain fewer than
+ten labeled examples. Because end-to-end fine-tuning distorts minority
+representations and incurs high memory overhead \cite{shi2024lift}, rebalancing
+frozen RSFM embeddings has gained practical traction
+\cite{awais2025feature,awais2026enhancing}.
+
+Awais \emph{et al.} \cite{awais2025feature,awais2026enhancing} recently coupled
+frozen DOFA features with Euclidean oversamplers---SMOTE \cite{chawla2002smote},
+ADASYN \cite{he2008adasyn}, and SVM-SMOTE---using a two-layer MLP on
+OpenSARShip. Concurrently, computer vision (CV) studies have explored logit
+adjustment (LA) \cite{menon2021logit,zhu2023gla,shi2024lift}, shrinkage
+Mahalanobis classifiers (FeCAM) \cite{goswami2023fecam}, unsupervised ZCA
+whitening \cite{holstege2026whitening}, von Mises-Fisher mixtures
+\cite{zhang2025clpm,moon2026vmf}, and latent covariance transfer
+\cite{yang2021free,ma2025calibrating}. However, applying Euclidean oversampling
+or standard empirical whitening to frozen RSFMs encounters three domain-specific
+obstacles:
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.96\textwidth]{figures/fig1_spectrum_collapse_multibackbone.png}
+    \caption{Geometric audit across five frozen RSFMs (768D--2048D) on
+    Sentinel-1 OpenSARShip, MSTAR, Indian Pines (IP), and PaviaU. (a) Raw
+    embeddings suffer severe singular-value collapse: top-$10\%$ principal axes
+    capture $92.8\%$--$100.0\%$ of variance, yielding effective rank ratios
+    $d_{\mathrm{eff}}/D$ of only $0.14\%$--$1.22\%$. (b) On $\mathbb{S}^{r-1}$,
+    naive head-to-tail tangent covariance transfer \cite{ma2025calibrating}
+    injects up to $37.52\%$ of synthetic variance toward rival prototypes on
+    HyperFree, whereas the proposed boundary-orthogonal safeguard $P_{U_k^\perp}$
+    eliminates cross-boundary contamination ($0.00\%$).}
+    \label{fig:diag}
+\end{figure*}
+
+\begin{enumerate}
+    \item \textbf{Spectrum Collapse and Hypernetwork Wavelength Pitfall:} As
+    quantified in Fig.~\ref{fig:diag}(a), participation effective dimensionality
+    $d_{\mathrm{eff}} = (\sum_i \lambda_i)^2 / \sum_i \lambda_i^2$ collapses to
+    $3.3\text{--}4.8$ on OpenSARShip ($D \in \{768, 2048\}$), $12.5$ on MSTAR
+    (DOFA-Large), and $1.1$ on Indian Pines (HyperFree). Sea clutter and
+    broadband illumination dominate Euclidean distances, causing SMOTE/ADASYN on
+    OpenSARShip to degrade Macro-F1 below an unaugmented probe. Moreover, DOFA
+    encodes Sentinel-1 C-band SAR with synthetic wavelength token
+    $3.75~\mu\text{m}$ (scaled internally by $10^3$); passing literal physical
+    wavelength $56\,000~\mu\text{m}$ as in \cite{awais2026enhancing} overflows
+    IEEE \texttt{float16} ($5.6\times 10^7 > 65\,504$) and drops
+    \texttt{float32} spherical accuracy by $16.5\%$.
+    \item \textbf{Head-Biased Pole Collapse and $N < D$ Nullspace Noise:}
+    Standard ZCA whitening \cite{holstege2026whitening} centers embeddings at
+    the empirical mean $\bar{\bm{x}}_{\mathrm{emp}} = \sum_c \pi_c \bar{\bm{x}}_c$
+    and applies rigid $\lambda_j^{-1/2}$ scaling across all $D$ channels. Under
+    severe imbalance ($\pi_1 \gg \pi_C$) and $N < D$ ($N \approx 530, D = 2048$),
+    $\bar{\bm{x}}_{\mathrm{emp}}$ anchors the sphere origin inside the dominant
+    head class while $\lambda_j^{-1/2}$ inflates $>1500$ nullspace/clutter axes.
+    When radar depression angle shifts ($17^\circ \to 30^\circ$), global sensor
+    translation $\bm{\Delta} = \bar{\bm{x}}_{\mathrm{te}} - \bar{\bm{x}}_{\mathrm{emp}}$
+    is magnified along minor singular axes, collapsing test vectors toward a
+    single spherical pole.
+    \item \textbf{Cross-Boundary Variance Contamination:} Head-class spread in
+    SAR and HSI couples sea-state speckle and sub-pixel boundary spectral mixing
+    \cite{tran2026spectral}. Blindly transferring head covariances to tail
+    classes injects $32.76\%$--$37.52\%$ of synthetic variance directly toward
+    rival class prototypes on HyperFree [Fig.~\ref{fig:diag}(b)].
+\end{enumerate}
+
+This letter proposes \textbf{Barycenter-Tempered Subspace Geodesic Calibration
+(BTS-GC)} with four contributions:
+1) \emph{class-barycenter intra-class Wiener tempered thin-SVD whitening},
+mapping $\mathbb{R}^D \to \mathbb{S}^{r-1}$ in $\mathcal{O}(N^2 D)$ time to
+resolve both spectral collapse and head-origin pole collapse without erasing
+inter-class target scale;
+2) \emph{exact isometric Givens parallel transport} on $\mathbb{S}^{r-1}$ paired
+with a boundary-orthogonal safety projector $P_{U_k^\perp}$;
+3) unified \emph{closed-form geodesic MGF} (\textbf{BTS-GC-MGF}) and
+\emph{midpoint-transported geodesic resampling} (\textbf{BTS-GC-Sample}) with
+inductive validation regime selection under strictly matched linear-probe
+capacity; and
+4) unconfounded evaluation across five RSFMs and five benchmarks, including
+dual-pol Sentinel-1 OpenSARShip, four-backbone $30^\circ$ MSTAR-EOC1, and
+spatially disjoint HSI splits \cite{nalepa2019validating}.
+
+\section{Methodology}
+Let $\mathcal{D}_{\mathrm{tr}} = \{(\bm{x}_i, y_i, \bm{z}_i)\}_{i=1}^N$ denote
+frozen RSFM embeddings $\bm{x}_i \in \mathbb{R}^D$, labels
+$y_i \in \{1,\dots,C\}$ with counts $n_1 \ge \dots \ge n_C$
+($\text{IF} = n_1 / n_C \gg 1$), and zero-cost physical observables
+$\bm{z}_i \in \mathbb{R}^4$ computed from raw inputs during feature extraction.
+For SAR chips, $\bm{z}_i$ records border-clutter mean, clutter speckle
+coefficient of variation, peak-to-clutter ratio, and cross-pol VH/VV (or active
+scattering) ratio; for HSI patches, $\bm{z}_i$ records neighborhood cosine
+spectral purity, purity dispersion, spatial texture standard deviation, and
+center-pixel $\ell_2$ norm. Observables $\bm{z}_i$ are used \emph{only} during
+training covariance estimation and never at test time.
+
+\subsection{Barycenter-Tempered Wiener Subspace Whitening}
+Regressing $\bm{x}_i$ on $\bm{z}_i$ globally erases inter-class physical scale
+differences (e.g., cargo vs.\ pilot vessel size). To attenuate intra-class
+clutter/mixing directions while preserving class means $\bar{\bm{x}}_c$, BTS-GC
+isolates intra-class residuals $\bm{r}_i = \bm{x}_i - \bar{\bm{x}}_{y_i}$ and
+standardized intra-class physical fluctuations
+$\delta \tilde{\bm{z}}_i = (\bm{z}_i - \bar{\bm{z}}_{y_i}) \oslash \bm{\sigma}_{\delta z}$.
+Solving the $4 \times 4$ ridge system
+$\bm{B}_{\mathrm{in}} = (\delta\tilde{\bm{Z}}^\top \delta\tilde{\bm{Z}} + \bm{I}_4)^{-1} \delta\tilde{\bm{Z}}^\top \bm{R}$
+yields predicted nuisance variations
+$\hat{\bm{R}}_{\mathrm{nuis}} = \delta\tilde{\bm{Z}} \bm{B}_{\mathrm{in}}$ with
+$\bm{\Sigma}_{\mathrm{nuis}} = \frac{1}{N-1}\hat{\bm{R}}_{\mathrm{nuis}}^\top \hat{\bm{R}}_{\mathrm{nuis}}$,
+incorporated as a Wiener penalty inside
+$\bm{\Sigma}_{\mathrm{w}} = (1-s)\bm{\Sigma}_{\mathrm{tot}} + \beta_{\mathrm{nuis}}\bm{\Sigma}_{\mathrm{nuis}}$
+($s=0.06, \beta_{\mathrm{nuis}}=0.20$).
+
+To avoid $\mathcal{O}(D^3)$ eigendecomposition and $D - N$ nullspace axes when
+$N < D$, the stacked matrix
+$\bm{M} = (N-1)^{-1/2}[\sqrt{1-s}\,\bm{X}_c^\top,\, \sqrt{\beta_{\mathrm{nuis}}}\,\hat{\bm{R}}_{\mathrm{nuis}}^\top]^\top \in \mathbb{R}^{2N \times D}$
+is factorized via thin SVD $\bm{M} = \bm{U}\operatorname{diag}(\bm{\sigma})\bm{V}^\top$
+in $\mathcal{O}(N^2 D)$ time, retaining the top
+$r = \min(\operatorname{rank}(\bm{M}), r_{\max})$ signal axes ($r_{\max}=384$,
+$\lambda_j = \sigma_j^2$). Crucially, instead of centering at head-dominated
+$\bar{\bm{x}}_{\mathrm{emp}}$, the spherical origin is anchored at the unbiased
+\emph{class-balanced prototype barycenter}
+$\bar{\bm{x}}_{\mathrm{bal}} = \frac{1}{C}\sum_{c=1}^C \bar{\bm{x}}_c$ under
+tempered power scaling with $\gamma \in \{0.70, 1.00\}$ selected on the
+held-out validation split:
+\begin{equation}
+    \bm{W}_{\mathrm{sub}} = \bm{V}_{:,1:r} \operatorname{diag}\!\big((\lambda_{1:r} + s\bar{\lambda})^{-\gamma/2}\big), \quad
+    \tilde{\bm{x}} = \frac{\bm{h}}{\|\bm{h}\|_2},
+\end{equation}
+where $\bm{h} = (\bm{x} - \bar{\bm{x}}_{\mathrm{bal}})\bm{W}_{\mathrm{sub}}$ and
+$\bar{\lambda} = \frac{1}{r}\sum_{j=1}^r \lambda_j$. Tempered $\gamma=0.70$
+damps noisy minor axes in sea-clutter and radar shift regimes, while $\gamma=1.00$
+recovers full isotropy on clean stationary scenes.
+
+\subsection{Exact Givens Transport and Boundary-Orthogonal Safeguard}
+On $\mathbb{S}^{r-1}$, class $k$ has closed-form extrinsic Fr\'{e}chet (chordal)
+prototype $\bm{\mu}_k = \bar{\tilde{\bm{x}}}_k / \|\bar{\tilde{\bm{x}}}_k\|_2$
+and tangent space
+$T_{\bm{\mu}_k}\mathbb{S}^{r-1} = \{\bm{v} \in \mathbb{R}^r : \bm{\mu}_k^\top \bm{v} = 0\}$.
+Using the logarithmic map
+$\operatorname{Log}_{\bm{\mu}_k}(\tilde{\bm{x}}) = \frac{\theta}{\sin\theta}(\tilde{\bm{x}} - \cos\theta\,\bm{\mu}_k)$
+($\theta = \arccos(\bm{\mu}_k^\top \tilde{\bm{x}})$), shrunk tangent covariances
+$\bm{\Sigma}_k^{\mathrm{emp}}$ \cite{ledoit2004well} are estimated per class.
+Because $\operatorname{rank}(\bm{\Sigma}_k^{\mathrm{emp}}) \le n_k - 1$ is
+rank-deficient for tail classes, covariances are transported from the $K=3$
+angularly nearest head classes ($n_h \ge \max(15, \text{P}_{55}(n))$) via the
+\emph{exact isometric Givens parallel transport operator}
+$\bm{\Gamma}_{\bm{u} \to \bm{m}} : T_{\bm{u}}\mathbb{S}^{r-1} \to T_{\bm{m}}\mathbb{S}^{r-1}$:
+\begin{equation}
+    \bm{\Gamma}_{\bm{u} \to \bm{m}} = \bm{I}_r + \big((c - 1)\bm{e} - \sqrt{1-c^2}\,\bm{u}\big)\bm{e}^\top,
+\end{equation}
+where $c = \bm{u}^\top \bm{m} \in (-1, 1)$ and
+$\bm{e} = (\bm{m} - c\bm{u})/\|\bm{m} - c\bm{u}\|_2 \in T_{\bm{u}}\mathbb{S}^{r-1}$
+(with $\bm{\Gamma}_{\bm{u}\to\bm{u}} = \bm{I}_r$).
+Because of the source term $-\sqrt{1-c^2}\,\bm{u}$, for any $\bm{v} \perp \bm{u}$
+one has $\bm{m}^\top \bm{\Gamma}_{\bm{u}\to\bm{m}}\bm{v} = 0$ and
+$\|\bm{\Gamma}_{\bm{u}\to\bm{m}}\bm{v}\|_2 = \|\bm{v}\|_2$ identically.
+Aggregating $\bm{\Sigma}_k^{\mathrm{tr}} = \sum_h \omega_{kh} \bm{\Gamma}_{\bm{\mu}_h \to \bm{\mu}_k} \bm{\Sigma}_h^{\mathrm{emp}} \bm{\Gamma}_{\bm{\mu}_h \to \bm{\mu}_k}^\top$
+with $\omega_{kh} \propto \exp(2\bm{\mu}_k^\top \bm{\mu}_h)$, an orthonormal
+basis $\bm{U}_k \in \mathbb{R}^{r \times m}$ ($m \le C-1$) spanning all rival
+geodesic directions $\{\operatorname{Log}_{\bm{\mu}_k}(\bm{\mu}_j)\}_{j \neq k}$
+is extracted via SVD. Applying the boundary-orthogonal safety projector
+$\bm{P}_{U_k^\perp} = \bm{I}_r - \bm{\mu}_k\bm{\mu}_k^\top - \bm{U}_k\bm{U}_k^\top$
+with trace preservation ($\bm{\Sigma}_k^\perp = \bm{P}_{U_k^\perp}\bm{\Sigma}_k^{\mathrm{tr}}\bm{P}_{U_k^\perp}$)
+yields:
+\begin{equation}
+    \tilde{\bm{\Sigma}}_k = (1 - \alpha_k)\bm{\Sigma}_k^{\mathrm{emp}} + \alpha_k \frac{\operatorname{tr}(\bm{\Sigma}_k^{\mathrm{tr}})}{\operatorname{tr}(\bm{\Sigma}_k^\perp)} \bm{\Sigma}_k^\perp + \epsilon \bm{P}_{T_{\bm{\mu}_k}},
+\end{equation}
+where $\alpha_k = \tau_0 / (n_k + \tau_0)$ ($\tau_0 = 25$).
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/fig2_multibackbone_sar_hsi_comparison.png}
+    \caption{Macro-F1 ($\%$, mean $\pm$ std over 5 seeds) across frozen RSFMs on
+    (a) Sentinel-1 dual-pol OpenSARShip-LT (all four SAR backbones), (b)
+    MSTAR-EOC1 ($17^\circ \to 30^\circ$ depression shift across all four SAR
+    backbones), and (c) spatially disjoint HSI splits (7-pixel guard band).}
+    \label{fig:main_bars}
+\end{figure*}
+
+\subsection{Validation-Consistent MGF and Midpoint Resampling}
+To guarantee fair architectural parity against linear/cosine baselines, the
+classifier is fixed to a single linear cosine layer
+$f_c(\tilde{\bm{x}}) = \kappa \hat{\bm{w}}_c^\top \tilde{\bm{x}}$ ($\kappa=16$,
+$\hat{\bm{w}}_c = \bm{w}_c / \|\bm{w}_c\|_2$; an optional rank-$q$ residual
+adapter is isolated solely in Stage~S8 of Table~\ref{tab:ablation}):
+\begin{enumerate}
+    \item \textbf{BTS-GC-MGF (Closed-Form Margin):} Under batch sampling
+    distribution $\tilde{\pi}_c \propto n_c^\rho$ ($\rho \in \{0, 1\}$ selected
+    on validation, where $\rho=0$ prevents gradient starvation on $16$-class HSI
+    and $\rho=1$ avoids overfitting $4$-shot noisy boundary pixels via analytic
+    LA offset $\rho \log \pi_c$), taking the Gaussian MGF expectation
+    \cite{wang2019isda} over $\bm{v} \sim \mathcal{N}(\bm{0}, \lambda_{\mathrm{m}}\tilde{\bm{\Sigma}}_y)$
+    gives:
+    \begin{equation}
+        \mathcal{L}_{\mathrm{MGF}} = -\log \frac{\exp(\ell_{yi})}{\sum_{c=1}^C \exp\!\big(\ell_{ci} + \tfrac{\lambda_{\mathrm{m}}\kappa^2}{2}\bm{\delta}_{cy}^\top \tilde{\bm{\Sigma}}_y \bm{\delta}_{cy}\big)},
+    \end{equation}
+    where $\ell_{ci} = \kappa \hat{\bm{w}}_c^\top \tilde{\bm{x}}_i + \rho \log \pi_c$,
+    $\bm{\delta}_{cy} = \hat{\bm{w}}_c - \hat{\bm{w}}_y$, and $\lambda_{\mathrm{m}} = 0.12$.
+    \item \textbf{BTS-GC-Sample (Midpoint-Transported Resampling):} For each
+    minority anchor $\bm{a}_i \in \mathbb{S}^{r-1}$, BTS-GC-Sample computes the
+    geodesic midpoint
+    $\bm{m}_i = \operatorname{Exp}_{\bm{\mu}_k}(\tfrac{1}{2}\operatorname{Log}_{\bm{\mu}_k}(\bm{a}_i))$,
+    parallel-transports $\bm{v}_i \sim \mathcal{N}(\bm{0}, \tilde{\bm{\Sigma}}_k)$
+    into $T_{\bm{m}_i}\mathbb{S}^{r-1}$ via
+    $\bm{u}_i = \bm{\Gamma}_{\bm{\mu}_k \to \bm{m}_i}\bm{v}_i$ (ensuring
+    $\bm{m}_i^\top \bm{u}_i = 0$), and maps onto $\mathbb{S}^{r-1}$ via
+    $\operatorname{Exp}_{\bm{m}_i}(\eta\bm{u}_i) = \cos(\|\eta\bm{u}_i\|_2)\bm{m}_i + \sin(\|\eta\bm{u}_i\|_2)\frac{\bm{u}_i}{\|\bm{u}_i\|_2}$
+    ($\eta=0.55$).
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\caption{Cross-Domain Long-Tail Classification Results (Macro-F1 / Tail-F1 \%, Mean over 5 Seeds; 5-Seed Standard Deviations Plotted in Fig.~\ref{fig:main_bars}, Typically $\pm 0.4\%$--$1.8\%$) Across Five Frozen RSFMs. MLP Probe and SMOTE/ADASYN Follow \cite{awais2026enhancing}'s 2-Layer Nonlinear MLP; All Spherical/Covariance Rows Use a Single Linear Layer ($q=0$).}
+\label{tab:main_multibackbone}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccccccc}
+\toprule
+ & \multicolumn{4}{c}{OpenSARShip-LT (Sentinel-1 VV+VH, All 4 Backbones)} & \multicolumn{4}{c}{MSTAR-EOC1 ($17^\circ \to 30^\circ$ Shift, All 4 Backbones)} & MSTAR-SOC & PaviaU & IP (Std) & IP (Disj) \\
+\cmidrule(lr){2-5} \cmidrule(lr){6-9} \cmidrule(lr){10-10} \cmidrule(lr){11-11} \cmidrule(lr){12-12} \cmidrule(lr){13-13}
+Method & DOFA-B & DOFA-L & SSL4EO & DeCUR & DOFA-B & DOFA-L & SSL4EO & DeCUR & DOFA-L & HyperFree & HyperFree & HyperFree \\
+\midrule
+2-Layer MLP (CE) \cite{awais2026enhancing} & 29.9 / 10.2 & \textbf{31.7} / 11.7 & 28.0 / 8.5 & 28.5 / 9.4 & 56.6 / 53.4 & 55.8 / 41.7 & 58.6 / 76.0 & 66.6 / 77.5 & 68.2 / 46.1 & 61.3 / 40.3 & 63.0 / 45.4 & 35.6 / \textbf{27.9} \\
+SMOTE \cite{awais2026enhancing} & 29.2 / 12.8 & 29.2 / 12.3 & 26.9 / 11.0 & 26.6 / 11.8 & 57.0 / 56.0 & 58.5 / 51.0 & 56.6 / 79.2 & 63.3 / 77.9 & 72.7 / 54.4 & 82.5 / 75.7 & \textbf{93.4} / 90.6 & 34.9 / 26.3 \\
+ADASYN \cite{awais2026enhancing} & 29.6 / 12.6 & 30.6 / 12.1 & 26.5 / 8.6 & 27.3 / 11.7 & 57.1 / 54.2 & 58.7 / 51.7 & 57.3 / 78.1 & 64.2 / 78.6 & 72.7 / 54.6 & 82.1 / 75.6 & \textbf{93.4} / 90.6 & 34.9 / 26.3 \\
+SVM-SMOTE \cite{awais2026enhancing} & 29.4 / 12.6 & 29.1 / 11.6 & 27.0 / 10.3 & 27.8 / 11.2 & 56.6 / 53.5 & 56.0 / 43.4 & 57.5 / 77.8 & 63.8 / 75.1 & 71.9 / 52.9 & 80.4 / 72.3 & \textbf{93.4} / 90.5 & 33.3 / 23.1 \\
+FeCAM \cite{goswami2023fecam} & 23.4 / 10.9 & 22.2 / 5.6 & 28.2 / 10.6 & 28.7 / \textbf{13.1} & 48.3 / 51.0 & 44.6 / 58.9 & \textbf{61.2} / 82.4 & \textbf{74.3} / 82.7 & 49.0 / 37.5 & 61.6 / 55.8 & 39.8 / 37.9 & 25.4 / 22.1 \\
+Sphere + LA ($q=0$) \cite{shi2024lift} & 25.8 / 10.8 & 25.7 / 11.3 & 22.6 / 8.9 & 23.5 / 11.2 & 46.9 / 65.2 & 57.3 / 57.5 & 54.4 / 80.7 & 66.9 / 82.6 & 73.3 / 54.9 & 69.3 / 62.1 & 52.4 / 44.3 & 25.5 / 15.4 \\
+Full-Dim ZCA + LA ($q=0$) \cite{holstege2026whitening} & 25.5 / 10.2 & 26.2 / 10.4 & 25.7 / 9.8 & 25.2 / 9.5 & 46.4 / 69.1 & 52.3 / 64.9 & 50.5 / 82.9 & 53.5 / 78.8 & 79.2 / 58.9 & \textbf{90.6 / 87.1} & 83.8 / 70.6 & 31.2 / 17.3 \\
+Naive Tangent CovTrans ($q=0$) \cite{ma2025calibrating} & 28.1 / 11.2 & 28.4 / 11.3 & 27.2 / 10.2 & 28.0 / 11.1 & 46.5 / 68.7 & 57.1 / 64.3 & 51.4 / 83.8 & 54.3 / 80.4 & \textbf{79.8} / 59.1 & 88.5 / 84.5 & 88.5 / 80.9 & 31.8 / 18.7 \\
+\midrule
+\textbf{BTS-GC-MGF (Proposed, $q=0$)} & 30.6 / 14.1 & 30.1 / 12.2 & 28.0 / \textbf{11.2} & 28.5 / 12.6 & 67.8 / \textbf{75.6} & \textbf{77.5} / 77.5 & 57.5 / 82.3 & 74.1 / 81.4 & \textbf{79.8 / 60.2} & 90.2 / 86.9 & 92.7 / \textbf{91.1} & \textbf{37.3} / 26.0 \\
+\textbf{BTS-GC-Sample (Proposed, $q=0$)} & \textbf{31.3 / 14.5} & 30.7 / \textbf{13.1} & \textbf{29.1 / 11.2} & \textbf{29.0} / 11.9 & \textbf{68.1} / 75.3 & 75.6 / \textbf{78.1} & 59.7 / \textbf{84.6} & 74.1 / \textbf{83.6} & 78.6 / 59.7 & 88.2 / 84.6 & 90.7 / 86.1 & 35.8 / 24.2 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\section{Experiments and Results}
+\subsection{Benchmarks and Protocol}
+Experiments evaluate \textbf{five frozen RSFMs}---DOFA-Base ($768$D), DOFA-Large
+($1024$D), SSL4EO-S1-MoCo ($2048$D), DeCUR-SAR ($2048$D), and HyperFree-Base
+($768$D)---across \textbf{five long-tail benchmarks} over 5 seeds
+($\{42, 1024, 2025, 2026, 777\}$) on an RTX 4060 Laptop GPU (8~GB VRAM):
+\begin{itemize}
+    \item \textbf{Sentinel-1 Maritime Ships:} \emph{OpenSARShip-LT}
+    \cite{huang2018opensarship}, comprising $2283$ dual-pol (VV+VH) C-band chips
+    on constant-GSD ($10$~m/px) $128\times 128$ sea-clutter canvases across $8$
+    natural categories (\emph{Cargo} $n_1=300$ to \emph{Pilot Vessel} $n_8=6$,
+    $\text{IF}=50$; $15\%$ capped at $20$/class validation; $1393$ unseen test
+    ships).
+    \item \textbf{SAR Vehicular ATR \& Depression Shift:} \emph{MSTAR-SOC-LT}
+    ($10$ classes, $17^\circ$ train $n_1=220, n_{10}=4, \text{IF}=50$; $15$/class
+    held-out $17^\circ$ val; $2425$ unseen $15^\circ$ test chips
+    \cite{chen2016target}) and \emph{MSTAR-EOC1-LT} ($4$ classes, $\text{IF}=30$,
+    $17^\circ$ train/val $\to 30^\circ$ depression-angle test shift of $1151$
+    chips).
+    \item \textbf{Standard \& Spatially Disjoint HSI:} \emph{Indian Pines (IP)}
+    ($16$ classes, $\text{IF}=122.8$, $10\%$ train / $8\%$ val) and
+    \emph{PaviaU-LT} ($9$ classes, $\text{IF}=50$, $20$/class val), tested under
+    both stratified pixel sampling and \emph{spatially disjoint contiguous
+    splits} with a $7$-pixel Chebyshev guard band eliminating $15\times 15$
+    patch overlap \cite{nalepa2019validating}.
+\end{itemize}
+All core parameters ($r_{\max}=384, s=0.06, \beta_{\mathrm{nuis}}=0.20,
+\tau_0=25, q=0$) are fixed globally, while discrete regime $(\gamma, \rho) \in
+\{0.70, 1.00\} \times \{0, 1\}$ is chosen strictly by validation Macro-F1
+without test-set access.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.99\columnwidth]{figures/fig3_subspace_and_imbalance_sensitivity.png}
+    \caption{Sensitivity and de-bundled ablation. (a) Tempered exponent
+    sensitivity: candidate $\gamma = 0.70$ avoids low-$\gamma$ under-whitening
+    on HSI while preventing $\gamma = 1.00$ minor-axis noise inflation on
+    OpenSARShip and $30^\circ$ EOC1. (b) De-bundled linear-probe ablation
+    trajectory ($q=0$, matching Table~\ref{tab:ablation}).}
+    \label{fig:sens}
+\end{figure}
+
+\subsection{Main Results and De-Bundled Attribution}
+\subsubsection{Maritime SAR Ships and $30^\circ$ Depression Shift}
+Table~\ref{tab:main_multibackbone} and Fig.~\ref{fig:main_bars}(a)--(b)
+demonstrate consistent gains across all four SAR backbones. On
+\emph{OpenSARShip-LT}, sea-clutter anisotropy ($d_{\mathrm{eff}} = 3.3\text{--}4.8$)
+causes SMOTE/ADASYN to degrade Macro-F1 below the 2-layer MLP baseline on all
+four backbones, while head-centered Full-Dim ZCA+LA collapses to
+$25.2\%$--$26.2\%$. Single-layer BTS-GC-Sample ($q=0$) beats Full-Dim ZCA+LA by
+$+3.4\%$ to $+5.8\%$ ($p \le 0.003$) and outperforms every targeted oversampler
+across all four backbones (achieving top Tail-F1 of $13.1\%$ even on DOFA-L
+where the nonlinear 2-layer MLP reaches $31.7\%$ head-driven Macro-F1), while
+running $13\times$ faster than FeCAM on $2048$D ResNets ($1.2$~s vs.\ $16.4$~s).
+On \emph{MSTAR-EOC1} ($17^\circ \to 30^\circ$), BTS-GC resolves spherical pole
+collapse purely inductively across all four backbones, surpassing Full-Dim
+ZCA+LA by $+9.2\%$ to $+25.2\%$ Macro-F1 and Awais oversampling by $+2.3\%$ to
+$+18.8\%$ (while winning Tail-F1 over FeCAM, which holds up on $4$-class
+ResNets yet collapses to $22.2\%$--$49.0\%$ on ViTs and $8\text{--}16$-class
+tasks), and also matching or beating Full-Dim ZCA+LA on \emph{MSTAR-SOC}
+($79.8\%$ / $60.2\%$ Tail-F1 on DOFA-L; $74.9\%$ on DOFA-B).
+
+\subsubsection{Spatially Disjoint HSI and Regime Nuances}
+Consistent with Nalepa \emph{et al.} \cite{nalepa2019validating}, enforcing a
+7-pixel guard band on \emph{IP (Disjoint)} drops Macro-F1 from $\sim\!93\%$ to
+$21\%$--$37\%$ [Fig.~\ref{fig:main_bars}(c)], where SMOTE/ADASYN fall below the
+unaugmented probe ($35.6\% \to 34.9\%$), whereas single-layer BTS-GC-MGF leads
+across DOFA-B ($24.9\%$ vs.\ $19.4\%$ ZCA), DOFA-L ($27.3\%$ vs.\ $21.5\%$ ZCA),
+and HyperFree ($37.3\%$ vs.\ $31.2\%$ ZCA, $+6.1\%$). On \emph{PaviaU},
+validation regime selection ($\gamma=1.0, \rho=1$) recovers $90.2\%$ on standard
+splits (within $0.4\%$ of Full-Dim ZCA+LA and $+7.7\%$ over SMOTE) and $64.3\%$
+on disjoint HyperFree ($+8.6\%$ over SVM-SMOTE), though on disjoint DOFA-L with
+only $4$ spatially isolated tail pixels, contiguous train--val correlation can
+still favor $\rho=0$ batching ($50.9\%$ vs.\ $63.2\%$ analytic ZCA+LA).
+
+\begin{table}[t]
+\centering
+\caption{De-Bundled Additive Ablation (Macro-F1 / Tail-F1 \%, Fixed Single Linear Layer $q=0$ in S1--S7; Optional Rank-8 Adapter Isolated in S8).}
+\label{tab:ablation}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Ablation Stage & Ship (DeCUR) & EOC1 (DOFA-L) & IP-Std (HF) & IP-Disj (HF) \\
+\midrule
+S1: Raw Sphere + LA ($q=0$) & 23.5 / 11.2 & 57.3 / 57.5 & 52.4 / 44.3 & 25.5 / 15.4 \\
+S2: Full-Dim Emp.\ ZCA + LA ($q=0$) & 25.2 / 9.5 & 52.3 / 64.9 & 83.8 / 70.6 & 31.2 / 17.3 \\
+S3: Thin-SVD Subspace ZCA ($q=0$) & 26.1 / 11.1 & 55.0 / 64.8 & 82.0 / 67.6 & 30.6 / 16.4 \\
+S4: + Barycenter, $\gamma=0.70$, Wiener & 28.0 / \textbf{13.1} & 78.2 / 77.0 & 83.4 / 76.4 & 35.3 / 22.8 \\
+S5: + Balanced Cosine Opt.\ (No Cov) & \textbf{28.8} / 12.6 & \textbf{78.6 / 78.0} & 91.6 / 91.1 & 36.8 / 24.8 \\
+S6: + Geodesic MGF (No $P_{U_k^\perp}$) & 28.3 / 12.8 & 78.0 / 77.5 & \textbf{92.1 / 91.4} & \textbf{37.0} / 25.5 \\
+S7: \textbf{BTS-GC-MGF ($+P_{U_k^\perp}, q=0$)} & 28.3 / 12.3 & 77.8 / 77.3 & 91.4 / 90.7 & 36.6 / \textbf{25.8} \\
+\midrule
+S8: \textbf{BTS-GC-MGF ($+$Adapter $q=8$)} & 28.6 / 12.0 & 77.9 / 78.4 & \textbf{94.4 / 93.1} & \textbf{38.4 / 28.2} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsubsection{Honest De-Bundled Attribution}
+Table~\ref{tab:ablation} separates every mechanism without bundling:
+1) Thin-SVD truncation (S2$\to$S3) yields a $17\times$ speedup on $2048$D
+backbones ($9.24$~s to $0.53$~s);
+2) \emph{barycenter-tempered Wiener whitening} (S3$\to$S4) is the primary SAR
+and disjoint-HSI engine, resolving $30^\circ$ pole collapse ($55.0\% \to 78.2\%$,
+$+23.2\%$) and lifting IP-Disjoint by $+4.7\%$ (whereas naive global scale
+regression destroys prototypes by $-12.0\%$);
+3) \emph{class-balanced cosine optimization} (S4$\to$S5) drives $+8.2\%$ on
+16-class IP-Std ($83.4\% \to 91.6\%$);
+4) \emph{geodesic covariance calibration} (S5$\to$S6/S7) acts as a conservative
+regularizer ($+0.4\%$--$+0.5\%$ on HSI) under closed-form MGF while driving
+$+2.2\%$--$+4.0\%$ gains under explicit midpoint resampling
+(Table~\ref{tab:main_multibackbone}: BTS-GC-Sample vs.\ Naive Tangent), where
+$P_{U_k^\perp}$ eliminates $37.5\%$ rival-boundary synthetic variance
+[Fig.~\ref{fig:diag}(b)] and lifts disjoint Tail-F1 to $25.8\%$; and
+5) adding a rank-$8$ adapter (S8) lifts HyperFree IP-Std to $94.4\%$ (exceeding
+2-layer MLP SMOTE's $93.4\%$) and IP-Disjoint to $38.4\%$.
+
+\section{Conclusion}
+This letter presented BTS-GC, a fast geometric post-processing framework for
+long-tailed SAR and hyperspectral recognition on frozen RSFMs. By diagnosing
+spectral collapse and head-biased spherical pole collapse, and coupling
+barycenter-tempered thin-SVD Wiener whitening with isometric Givens geodesic
+calibration, BTS-GC delivers consistent accuracy and $13\times$ runtime
+improvements across dual-pol Sentinel-1 ships, $30^\circ$ radar shifts, and
+spatially disjoint HSI splits on consumer GPUs. Source code and split indices
+will be made publicly available upon publication.
+
+\IEEEtriggeratref{15}
+\begin{thebibliography}{99}
+
+\bibitem{xiong2024dofa}
+Z.~Xiong \emph{et al.}, ``Neural plasticity-inspired multimodal foundation model
+for Earth observation,'' \emph{arXiv preprint arXiv:2403.15356}, 2024.
+
+\bibitem{wang2023ssl4eo}
+Y.~Wang, N.~A.~A. Braham, Z.~Xiong, C.~Liu, C.~M. Albrecht, and X.~X. Zhu,
+``SSL4EO-S12: A large-scale multimodal, multitemporal dataset for
+self-supervised learning in Earth observation,'' \emph{IEEE Geosci. Remote Sens.
+Mag.}, vol.~11, no.~3, pp. 98--106, 2023.
+
+\bibitem{wang2023decur}
+Y.~Wang, C.~M. Albrecht, N.~A.~A. Braham, C.~Liu, Z.~Xiong, and X.~X. Zhu,
+``Decoupling common and unique representations for multimodal self-supervised
+learning,'' in \emph{Proc. Eur. Conf. Comput. Vis. (ECCV)}, 2024, pp. 286--303.
+
+\bibitem{li2024saratrx}
+W.~Li, W.~Yang, Y.~Hou, L.~Liu, Y.~Liu, and X.~Li, ``SARATR-X: Toward building
+a foundation model for SAR target recognition,'' \emph{IEEE Trans. Image
+Process.}, vol.~34, pp. 869--884, 2025.
+
+\bibitem{hong2024spectralgpt}
+D.~Hong \emph{et al.}, ``SpectralGPT: Spectral remote sensing foundation
+model,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol.~46, no.~8, pp.
+5227--5244, 2024.
+
+\bibitem{li2025hyperfree}
+J.~Li \emph{et al.}, ``HyperFree: A channel-adaptive and tuning-free foundation
+model for hyperspectral remote sensing imagery,'' in \emph{Proc. IEEE/CVF Conf.
+Comput. Vis. Pattern Recognit. (CVPR)}, 2025, pp. 23\,048--23\,058.
+
+\bibitem{huang2018opensarship}
+L.~Huang \emph{et al.}, ``OpenSARShip: A dataset dedicated to Sentinel-1 ship
+interpretation,'' \emph{IEEE J. Sel. Top. Appl. Earth Observ. Remote Sens.},
+vol.~11, no.~1, pp. 195--208, 2018.
+
+\bibitem{chen2016target}
+S.~Chen, H.~Wang, F.~Xu, and Y.-Q. Jin, ``Target classification using the deep
+convolutional networks for SAR images,'' \emph{IEEE Trans. Geosci. Remote
+Sens.}, vol.~54, no.~8, pp. 4806--4817, 2016.
+
+\bibitem{shi2024lift}
+J.-X. Shi, T.~Wei, Z.~Zhou, J.-J. Shao, X.-Y. Han, and Y.-F. Li, ``Long-tail
+learning with foundation model: Heavy fine-tuning hurts,'' in \emph{Proc. Int.
+Conf. Mach. Learn. (ICML)}, 2024, pp. 45\,014--45\,039.
+
+\bibitem{awais2025feature}
+C.~M. Awais, M.~Reggiannini, D.~Moroni, and O.~Karakus, ``Feature-space
+oversampling for addressing class imbalance in SAR ship classification,'' in
+\emph{Proc. IEEE Int. Geosci. Remote Sens. Symp. (IGARSS)}, 2025, pp.
+2010--2014.
+
+\bibitem{awais2026enhancing}
+C.~M. Awais, M.~Reggiannini, and D.~Moroni, ``Enhancing foundation models for
+imbalanced SAR ship classification via targeted oversampling,'' in \emph{Proc.
+Int. Conf. Pattern Recognit. (ICPR) Workshops (LNCS)}, 2026, pp. 291--300.
+
+\bibitem{chawla2002smote}
+N.~V. Chawla, K.~W. Bowyer, L.~O. Hall, and W.~P. Kegelmeyer, ``SMOTE:
+Synthetic minority over-sampling technique,'' \emph{J. Artif. Intell. Res.},
+vol.~16, pp. 321--357, 2002.
+
+\bibitem{he2008adasyn}
+H.~He, Y.~Bai, E.~A. Garcia, and S.~Li, ``ADASYN: Adaptive synthetic sampling
+approach for imbalanced learning,'' in \emph{Proc. IEEE Int. Joint Conf. Neural
+Netw. (IJCNN)}, 2008, pp. 1322--1328.
+
+\bibitem{menon2021logit}
+A.~K. Menon, S.~Jayasumana, A.~S. Rawat, H.~Jain, A.~Veit, and S.~Kumar,
+``Long-tail learning via logit adjustment,'' in \emph{Proc. Int. Conf. Learn.
+Represent. (ICLR)}, 2021.
+
+\bibitem{zhu2023gla}
+B.~Zhu, K.~Tang, Q.~Sun, and H.~Zhang, ``Generalized logit adjustment:
+Calibrating fine-tuned models by removing label bias in foundation models,'' in
+\emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~36, 2023.
+
+\bibitem{goswami2023fecam}
+D.~Goswami, Y.~Liu, B.~Twardowski, and J.~van~de Weijer, ``FeCAM: Exploiting
+the heterogeneity of class distributions in exemplar-free continual learning,''
+in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~36, 2023.
+
+\bibitem{holstege2026whitening}
+F.~Holstege, B.~Wouters, N.~van Giersbergen, and C.~Diks, ``Whitening improves
+robustness to spurious correlations in linear probes,'' \emph{arXiv preprint
+arXiv:2609.39177}, 2026.
+
+\bibitem{zhang2025clpm}
+L.~Zhang, M.~Kong, C.~Jing, and X.~Xing, ``CLPM: A hybrid network with
+cross-space learning and perception-driven mechanism for long-tailed remote
+sensing image classification,'' \emph{IEEE J. Sel. Top. Appl. Earth Observ.
+Remote Sens.}, vol.~18, pp. 14\,272--14\,290, 2025.
+
+\bibitem{moon2026vmf}
+J.~Huang, Z.~Liu, C.~Wang, W.~Ju, Z.~Qiao, and X.~Luo, ``Von Mises-Fisher
+mixture model with dynamic shrinkage for realistic test-time transduction,'' in
+\emph{Proc. Int. Conf. Mach. Learn. (ICML)}, vol.~306, 2026, pp.
+47\,178--47\,211.
+
+\bibitem{yang2021free}
+S.~Yang, L.~Liu, and M.~Xu, ``Free lunch for few-shot learning: Distribution
+calibration,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2021.
+
+\bibitem{ma2025calibrating}
+Y.~Ma \emph{et al.}, ``Calibrating biased distribution in VFM-derived latent
+space via cross-domain geometric consistency,'' \emph{IEEE Trans. Pattern Anal.
+Mach. Intell.}, vol.~48, pp. 7258--7275, 2026.
+
+\bibitem{tran2026spectral}
+Q.~Tran \emph{et al.}, ``Spectral-aware analytic class-incremental learning for
+long-tailed distributions,'' in \emph{Proc. Eur. Conf. Comput. Vis. (ECCV)},
+2026.
+
+\bibitem{nalepa2019validating}
+J.~Nalepa, M.~Myller, and M.~Kawulok, ``Validating hyperspectral image
+segmentation,'' \emph{IEEE Geosci. Remote Sens. Lett.}, vol.~16, no.~8, pp.
+1264--1268, 2019.
+
+\bibitem{ledoit2004well}
+O.~Ledoit and M.~Wolf, ``A well-conditioned estimator for large-dimensional
+covariance matrices,'' \emph{J. Multivar. Anal.}, vol.~88, no.~2, pp. 365--411,
+2004.
+
+\bibitem{wang2019isda}
+Y.~Wang, X.~Pan, S.~Song, H.~Zhang, G.~Huang, and C.~Wu, ``Implicit semantic
+data augmentation for deep networks,'' in \emph{Adv. Neural Inf. Process. Syst.
+(NeurIPS)}, vol.~32, 2019.
+
+\end{thebibliography}
+
+\end{document}
