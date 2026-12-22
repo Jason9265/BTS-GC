@@ -1,6 +1,6 @@
 """
 Long-Tailed Evaluation Metrics and Literature Baselines:
-  - 2-Layer Nonlinear MLP & Targeted Euclidean Oversamplers (SMOTE, ADASYN, SVM-SMOTE; Awais et al., 2026)
+  - 3-Layer (2-Hidden-Layer) Nonlinear MLP & Targeted Euclidean Oversamplers (SMOTE, ADASYN, SVM-SMOTE; Awais et al., 2026)
   - FeCAM (Tukey Calibration + Ledoit-Wolf Shrinkage Mahalanobis; Goswami et al., NeurIPS 2023)
 """
 
@@ -39,7 +39,7 @@ def evaluate_longtail(
 
 
 class AwaisSmallMLP(nn.Module):
-    """2-layer nonlinear MLP head following Awais et al. (ICPR Workshops 2026)."""
+    """3-layer (2-hidden-layer: 256 -> 128 -> C) nonlinear MLP head following Awais et al. (ICPR Workshops 2026)."""
 
     def __init__(self, input_dim: int, n_classes: int):
         super().__init__()

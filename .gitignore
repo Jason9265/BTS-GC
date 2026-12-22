@@ -18,9 +18,10 @@ third_party/
 *.zip
 *.mat
 
-# Keep deterministic split indices (.npz < 1 MB) tracked in splits/
+# Keep deterministic split indices and Fig. 4 precomputed spatial maps (.npz < 1 MB) tracked
 *.npz
 !splits/*.npz
+!results/*.npz
 
 # LaTeX build intermediates
 *.aux
