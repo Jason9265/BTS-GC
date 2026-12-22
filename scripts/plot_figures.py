@@ -278,7 +278,7 @@ def main():
     axes[1].set_xticklabels(stage_labels, rotation=28, ha="right", fontsize=6.8)
     axes[1].set_ylim(15.0, 88.0)
     axes[1].set_ylabel("Macro-F1 (%, Fixed Linear $q=0$)")
-    axes[1].set_title("(b) Complete De-Bundled Attribution ($q=0$)")
+    axes[1].set_title("(b) Complete Debundled Attribution ($q=0$)")
     axes[1].legend(loc="upper left", ncol=3, fontsize=6.3, frameon=True, handlelength=1.1, columnspacing=0.6)
     axes[1].grid(axis="y", linestyle="--", alpha=0.32)
 
